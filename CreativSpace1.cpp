@@ -23,6 +23,7 @@ string perbaikiPath(string path)
 void simpanKeFile(const string &nama, const vector<string> &NamaFile, const vector<string> &Judul, const vector<string> &Tanggal, const vector<string> &Deskripsi)
 {
     string filename = nama + "_data.txt";
+    if (outfile.is_open())
     ofstream outfile(filename);
     if (outfile.is_open())
     {
