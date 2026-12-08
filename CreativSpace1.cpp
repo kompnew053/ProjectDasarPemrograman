@@ -6,7 +6,6 @@
 
 using namespace std;
 
-// \ menjadi / agar tidak error saat dibuka
 string perbaikiPath(string path)
 {
     for (size_t i = 0; i < path.length(); i++)
@@ -19,13 +18,12 @@ string perbaikiPath(string path)
     return path;
 }
 
-// Fungsi untuk menyimpan data ke file
 void simpanKeFile(const string &nama, const vector<string> &NamaFile, const vector<string> &Judul, const vector<string> &Tanggal, const vector<string> &Deskripsi)
 {
     string filename = nama + "_data.txt";
-    if (outfile.is_open())
     ofstream outfile(filename);
     if (outfile.is_open())
+        ofstream outfile(filename);
     {
         outfile << NamaFile.size() << "\n";
         for (size_t i = 0; i < NamaFile.size(); i++)
@@ -38,27 +36,21 @@ void simpanKeFile(const string &nama, const vector<string> &NamaFile, const vect
         outfile.close();
     }
 }
-
 int main()
 {
     string nama;
     int pilihanMenu;
-
     vector<string> NamaFile;
     vector<string> Judul;
     vector<string> Tanggal;
     vector<string> Deskripsi;
     int jumlahKarya = 0;
-
-    // Login
     cout << "=========================================\n";
     cout << "   SELAMAT DATANG DI CREATIVSPACE        \n";
     cout << "=========================================\n";
     cout << "Silakan login menggunakan username\n";
     cout << "Masukkan Username Anda: ";
     getline(cin, nama);
-
-    // Cek dan Muat Data Lama (Jika file username tersebut sudah ada di komputer)
     string filename = nama + "_data.txt";
     ifstream infile(filename);
     if (infile.is_open())
@@ -74,7 +66,6 @@ int main()
                 getline(infile, j);
                 getline(infile, t);
                 getline(infile, d);
-
                 NamaFile.push_back(f);
                 Judul.push_back(j);
                 Tanggal.push_back(t);
@@ -89,7 +80,6 @@ int main()
     {
         cout << "\nSelamat datang, " << nama << " (Akun baru).\n";
     }
-
     do
     {
         cout << "\n=========================================\n";
@@ -103,7 +93,6 @@ int main()
         cout << "5. Logout / Keluar Aplikasi\n";
         cout << "Pilih menu (1-5): ";
         cin >> pilihanMenu;
-
         switch (pilihanMenu)
         {
         case 1:
@@ -112,9 +101,8 @@ int main()
             cin.ignore();
             cout << "\n--- FORM UPLOAD KARYA ---\n";
             cout << "Masukkan Nama/Path File Karya (sertakan kutip jika perlu): ";
-            getline(cin, tempNamaFile);
 
-            // Ubah \ menjadi / agar path aman dibaca Windows
+            getline(cin, tempNamaFile);
             tempNamaFile = perbaikiPath(tempNamaFile);
 
             cout << "Masukkan Judul Karya               : ";
@@ -128,8 +116,8 @@ int main()
             Judul.push_back(tempJudul);
             Tanggal.push_back(tempTanggal);
             Deskripsi.push_back(tempDeskripsi);
-            jumlahKarya = static_cast<int>(NamaFile.size());
 
+            jumlahKarya = static_cast<int>(NamaFile.size());
             simpanKeFile(nama, NamaFile, Judul, Tanggal, Deskripsi);
             cout << "\nKarya berhasil diunggah dan disimpan ke komputer!\n";
             break;
@@ -147,11 +135,9 @@ int main()
                 {
                     cout << i + 1 << ". " << Judul[i] << " (" << Tanggal[i] << ")\n";
                 }
-
                 int pilihDetail;
                 cout << "\nPilih nomor karya untuk melihat detail: ";
                 cin >> pilihDetail;
-
                 if (pilihDetail > 0 && pilihDetail <= jumlahKarya)
                 {
                     int idx = pilihDetail - 1;
@@ -161,7 +147,6 @@ int main()
                     cout << "Tanggal         : " << Tanggal[idx] << "\n";
                     cout << "Deskripsi       : " << Deskripsi[idx] << "\n";
 
-                    // Membuka file sesuai input pengguna (yang sudah memakai tanda kutip sendiri)
                     char bukaFoto;
                     cout << "\nApakah Anda ingin membuka file karya ini? (y/n): ";
                     cin >> bukaFoto;
@@ -191,11 +176,9 @@ int main()
                 {
                     cout << i + 1 << ". " << Judul[i] << " (" << Tanggal[i] << ")\n";
                 }
-
                 int pilihHapus;
                 cout << "\nPilih nomor karya yang ingin dihapus (0 untuk batal): ";
                 cin >> pilihHapus;
-
                 if (pilihHapus == 0)
                 {
                     cout << "\nPenghapusan dibatalkan.\n";
@@ -204,13 +187,11 @@ int main()
                 {
                     int idx = pilihHapus - 1;
                     string judulDihapus = Judul[idx];
-
                     NamaFile.erase(NamaFile.begin() + idx);
                     Judul.erase(Judul.begin() + idx);
                     Tanggal.erase(Tanggal.begin() + idx);
                     Deskripsi.erase(Deskripsi.begin() + idx);
                     jumlahKarya = static_cast<int>(NamaFile.size());
-
                     simpanKeFile(nama, NamaFile, Judul, Tanggal, Deskripsi);
                     cout << "\nKarya \"" << judulDihapus << "\" berhasil dihapus dari galeri.\n";
                 }
@@ -239,6 +220,5 @@ int main()
         }
         }
     } while (pilihanMenu != 5);
-
     return 0;
 }
