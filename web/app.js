@@ -13,10 +13,8 @@ const elements = {
   publicGallery: document.querySelector("#public-gallery"),
   signOut: document.querySelector("#sign-out"),
   shareLink: document.querySelector("#share-link"),
-  authForm: document.querySelector("#auth-form"),
-  authSubmit: document.querySelector("#auth-submit"),
-  loginTab: document.querySelector("#login-tab"),
-  signupTab: document.querySelector("#signup-tab"),
+  googleSignIn: document.querySelector("#google-sign-in"),
+  googleButtonLabel: document.querySelector("#google-button-label"),
   profileForm: document.querySelector("#profile-form"),
   uploadForm: document.querySelector("#upload-form"),
   myWorks: document.querySelector("#my-works"),
@@ -26,7 +24,6 @@ const elements = {
 let supabaseClient;
 let currentUser;
 let currentProfile;
-let authMode = "login";
 
 function showNotice(message, type) {
   elements.notice.textContent = message;
@@ -442,58 +439,25 @@ async function handleSession(session) {
   await showDashboard();
 }
 
-async function handleAuth(event) {
-  event.preventDefault();
+async function signInWithGoogle() {
   hideNotice();
-  setBusy(elements.authSubmit, true, "Memproses...");
-  const email = document.querySelector("#email").value.trim();
-  const password = document.querySelector("#password").value;
+  const button = elements.googleSignIn;
+  const label = elements.googleButtonLabel;
+  button.disabled = true;
+  label.textContent = "Menghubungkan ke Google...";
   try {
-    if (authMode === "signup") {
-      const { data, error } = await supabaseClient.auth.signUp({
-        email,
-        password,
-      });
-      if (error) throw error;
-      if (!data.session) {
-        showNotice(
-          "Akun dibuat. Periksa email untuk konfirmasi, lalu masuk dengan akun tersebut.",
-          "success",
-        );
-      } else {
-        showNotice(
-          "Akun berhasil dibuat. Lengkapi profil galerimu.",
-          "success",
-        );
-        await handleSession(data.session);
-      }
-    } else {
-      const { data, error } = await supabaseClient.auth.signInWithPassword({
-        email,
-        password,
-      });
-      if (error) throw error;
-      await handleSession(data.session);
-      showNotice("Berhasil masuk.", "success");
-    }
+    const redirectTo = new URL(location.pathname, location.origin).toString();
+    const { error } = await supabaseClient.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo },
+    });
+    if (error) throw error;
   } catch (error) {
-    showNotice(`Proses akun gagal: ${error.message}`, "error");
+    showNotice(`Gagal melanjutkan dengan Google: ${error.message}`, "error");
   } finally {
-    setBusy(elements.authSubmit, false);
+    button.disabled = false;
+    label.textContent = "Lanjutkan dengan Google";
   }
-}
-
-function setAuthMode(mode) {
-  authMode = mode;
-  const isLogin = mode === "login";
-  elements.loginTab.classList.toggle("active", isLogin);
-  elements.signupTab.classList.toggle("active", !isLogin);
-  elements.loginTab.setAttribute("aria-selected", String(isLogin));
-  elements.signupTab.setAttribute("aria-selected", String(!isLogin));
-  elements.authSubmit.textContent = isLogin ? "Masuk" : "Buat akun";
-  document.querySelector("#password").autocomplete = isLogin
-    ? "current-password"
-    : "new-password";
 }
 
 async function startApp() {
@@ -535,9 +499,7 @@ async function startApp() {
   });
 }
 
-elements.authForm.addEventListener("submit", handleAuth);
-elements.loginTab.addEventListener("click", () => setAuthMode("login"));
-elements.signupTab.addEventListener("click", () => setAuthMode("signup"));
+elements.googleSignIn.addEventListener("click", signInWithGoogle);
 elements.profileForm.addEventListener("submit", saveProfile);
 elements.uploadForm.addEventListener("submit", uploadWork);
 elements.signOut.addEventListener("click", async () => {

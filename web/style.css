@@ -74,9 +74,11 @@ h2 { margin-bottom: 0; font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.03
 .setup-panel p { margin: 12px 0 0; color: var(--muted); line-height: 1.6; }
 .setup-panel code { color: var(--accent-dark); }
 .section-heading { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin-bottom: 22px; }
-.auth-tabs { display: flex; gap: 8px; margin: 24px 0 18px; border-bottom: 1px solid var(--line); }
-.tab { padding: 0 2px 12px; color: var(--muted); border: 0; border-bottom: 2px solid transparent; background: none; cursor: pointer; }
-.tab.active { color: var(--accent-dark); border-bottom-color: var(--accent); font-weight: 700; }
+.auth-description { margin: 22px 0 16px; color: var(--muted); line-height: 1.6; }
+.google-button { display: inline-flex; align-items: center; justify-content: center; gap: 11px; min-width: 250px; color: #333; border: 1px solid #d8d8d8; background: #fff; }
+.google-button:hover { background: #f8f8f8; }
+.google-button:disabled { cursor: wait; opacity: .7; transform: none; }
+.google-mark { font-family: Arial, sans-serif; font-size: 1.2rem; font-weight: 700; background: conic-gradient(from -45deg, #4285f4 0 25%, #34a853 25% 50%, #fbbc05 50% 75%, #ea4335 75%); color: transparent; background-clip: text; -webkit-background-clip: text; }
 
 .form-grid { display: grid; gap: 16px; }
 .two-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
