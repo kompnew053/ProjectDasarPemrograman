@@ -10,29 +10,16 @@ using namespace std;
 struct Karya
 {
     string username;
-    string namaFile;
     string judul;
     string tanggal;
     string deskripsi;
+    string namaFile;
 };
 
-string perbaikiPath(string path)
+vector<Karya> bacaSemuaCSV()
 {
-    for (size_t i = 0; i < path.length(); i++)
-    {
-        if (path[i] == '\\')
-        {
-            path[i] = '/';
-        }
-    }
-    return path;
-}
-
-void simpanCSV(const string &nama, const vector<Karya> &karyaUser)
-{
-    vector<Karya> semuaKarya;
-
-    ifstream baca("semua_karya.csv");
+    vector<Karya> hasil;
+    ifstream baca("CreativSpace Data.csv");
     string line;
 
     while (getline(baca, line))
@@ -41,7 +28,7 @@ void simpanCSV(const string &nama, const vector<Karya> &karyaUser)
             continue;
 
         vector<string> kolomData;
-        string temp = "";
+        string temp;
 
         for (char c : line)
         {
@@ -57,18 +44,42 @@ void simpanCSV(const string &nama, const vector<Karya> &karyaUser)
         }
         kolomData.push_back(temp);
 
-        if (kolomData.size() >= 5 && kolomData[0] != nama)
+        if (kolomData.size() >= 5)
         {
-            Karya k;
-            k.username = kolomData[0];
-            k.namaFile = kolomData[1];
-            k.judul = kolomData[2];
-            k.tanggal = kolomData[3];
-            k.deskripsi = kolomData[4];
-            semuaKarya.push_back(k);
+            Karya k = {kolomData[0], kolomData[1], kolomData[2], kolomData[3], kolomData[4]};
+            hasil.push_back(k);
         }
     }
-    baca.close();
+
+    return hasil;
+}
+
+string perbaikiPath(string path)
+{
+    if (path.size() >= 2 && path.front() == '"' && path.back() == '"')
+    {
+        path = path.substr(1, path.size() - 2);
+    }
+
+    for (size_t i = 0; i < path.length(); i++)
+    {
+        if (path[i] == '\\')
+        {
+            path[i] = '/';
+        }
+    }
+    return path;
+}
+
+void simpanCSV(const string &nama, const vector<Karya> &karyaUser)
+{
+    vector<Karya> semuaKarya;
+
+    for (const auto &k : bacaSemuaCSV())
+    {
+        if (k.username != nama)
+            semuaKarya.push_back(k);
+    }
 
     for (const auto &k : karyaUser)
     {
@@ -77,14 +88,10 @@ void simpanCSV(const string &nama, const vector<Karya> &karyaUser)
         semuaKarya.push_back(item);
     }
 
-    ofstream tulis("semua_karya.csv");
+    ofstream tulis("CreativSpace Data.csv");
     for (const auto &k : semuaKarya)
     {
-        tulis << k.username << ";"
-              << k.namaFile << ";"
-              << k.judul << ";"
-              << k.tanggal << ";"
-              << k.deskripsi << "\n";
+        tulis << k.username << ";" << k.judul << ";" << k.tanggal << ";" << k.deskripsi << ";" << k.namaFile << "\n";
     }
     tulis.close();
 }
@@ -102,55 +109,24 @@ int main()
     cout << "Masukkan Username Anda: ";
     getline(cin, nama);
 
-    ifstream infile("semua_karya.csv");
-    string line;
-
-    while (getline(infile, line))
+    for (const auto &karya : bacaSemuaCSV())
     {
-        if (line.empty())
-            continue;
-
-        string data[5];
-        string temp = "";
-        int kolom = 0;
-
-        for (char c : line)
+        if (karya.username == nama)
         {
-            if (c == ';')
-            {
-                if (kolom < 5)
-                    data[kolom++] = temp;
-                temp.clear();
-            }
-            else
-            {
-                temp += c;
-            }
-        }
-        if (kolom < 5)
-            data[kolom] = temp;
-
-        if (data[0] == nama)
-        {
-            Karya k;
-            k.username = data[0];
-            k.namaFile = data[1];
-            k.judul = data[2];
-            k.tanggal = data[3];
-            k.deskripsi = data[4];
-            daftarKarya.push_back(k);
+            Karya karyaUser = karya;
+            karyaUser.namaFile = perbaikiPath(karyaUser.namaFile);
+            daftarKarya.push_back(karyaUser);
         }
     }
-    infile.close();
 
     int jumlahKarya = static_cast<int>(daftarKarya.size());
     if (jumlahKarya > 0)
     {
-        cout << "\nSelamat datang kembali " << nama << "\n";
+        cout << "\nSelamat datang kembali ^_^" << nama << "\n";
     }
     else
     {
-        cout << "\nSelamat datang, " << nama << " (Akun baru).\n";
+        cout << "\nAkun berhasil dibuat. Selamat datang, " << nama << " <(^.^)>\n";
     }
 
     do
@@ -173,6 +149,7 @@ int main()
             cout << "\nInput harus berupa angka (1-5).\n";
             continue;
         }
+        cout << "\n=========================================\n";
 
         switch (pilihanMenu)
         {
@@ -183,7 +160,7 @@ int main()
 
             cin.ignore(numeric_limits<streamsize>::max(), '\n');
             cout << "\n--- FORM UPLOAD KARYA ---\n";
-            cout << "Masukkan Nama/Path File Karya (sertakan kutip jika perlu): ";
+            cout << "Lokasi File (Bungkus dengan tanda kutip): ";
             getline(cin, karyaBaru.namaFile);
             karyaBaru.namaFile = perbaikiPath(karyaBaru.namaFile);
 
@@ -198,22 +175,21 @@ int main()
             jumlahKarya = static_cast<int>(daftarKarya.size());
 
             simpanCSV(nama, daftarKarya);
-            cout << "\nKarya berhasil diunggah dan disimpan ke semua_karya.csv!\n";
+            cout << "\n~Karya berhasil diunggah~(^.^)/*\n";
             break;
         }
         case 2:
         {
             if (daftarKarya.empty())
             {
-                cout << "\n\nBelum ada karya...\n";
+                cout << "\n\nBelum ada karya...T_T\n";
             }
             else
             {
                 cout << "\n\n--- DAFTAR KARYA ---\n";
                 for (size_t i = 0; i < daftarKarya.size(); i++)
                 {
-                    cout << i + 1 << ". " << daftarKarya[i].judul
-                         << " (" << daftarKarya[i].tanggal << ")\n";
+                    cout << i + 1 << ". " << daftarKarya[i].judul << " (" << daftarKarya[i].tanggal << ")\n";
                 }
 
                 int pilihDetail;
@@ -256,8 +232,7 @@ int main()
                 cout << "\n--- HAPUS KARYA ---\n";
                 for (size_t i = 0; i < daftarKarya.size(); i++)
                 {
-                    cout << i + 1 << ". " << daftarKarya[i].judul
-                         << " (" << daftarKarya[i].tanggal << ")\n";
+                    cout << i + 1 << ". " << daftarKarya[i].judul << " (" << daftarKarya[i].tanggal << ")\n";
                 }
 
                 int pilihHapus;
@@ -288,12 +263,12 @@ int main()
         case 4:
         {
             cout << "\n--- HALAMAN BERBAGI ---\n";
-            cout << "Link Galeri Anda: https://creativspace.web/" << nama << "\n";
+            cout << "Link Galeri Anda: https://creativspace.com/" << nama << "\n";
             break;
         }
         case 5:
         {
-            cout << "\nTerima kasih telah menggunakan CreativSpace. Anda telah keluar.\n";
+            cout << "\nTerima kasih telah menggunakan CreativSpace. Anda telah keluar ^_^\n";
             break;
         }
         default:
