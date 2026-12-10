@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="id">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f7f4ef">
+    <title>CreativSpace — Ruang Karya</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="app.js" defer></script>
+</head>
+<body>
+    <header class="site-header">
+        <a class="brand" href="./">CreativSpace<span>.</span></a>
+        <div class="header-actions">
+            <a class="text-link" id="share-link" hidden>Bagikan galeri</a>
+            <button class="button button-quiet" id="sign-out" hidden>Keluar</button>
+        </div>
+    </header>
+
+    <main class="page">
+        <section class="intro">
+            <p class="eyebrow">RUANG UNTUK BERKARYA</p>
+            <h1>Karya punya cerita.<br><span>Bagikan ceritamu.</span></h1>
+            <p class="intro-copy">Simpan karya, bagikan galeri, dan beri apresiasi pada karya orang lain.</p>
+        </section>
+
+        <p class="notice" id="notice" role="status" aria-live="polite"></p>
+
+        <section class="panel setup-panel" id="setup-panel" hidden>
+            <h2>Hubungkan Supabase</h2>
+            <p>Isi <code>SUPABASE_URL</code> dan <code>SUPABASE_ANON_KEY</code> di bagian atas file <code>app.js</code>.</p>
+        </section>
+
+        <section class="panel auth-panel" id="auth-panel" hidden>
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">MULAI DI SINI</p>
+                    <h2>Masuk atau buat akun</h2>
+                </div>
+            </div>
+            <div class="auth-tabs" role="tablist" aria-label="Pilih masuk atau daftar">
+                <button class="tab active" id="login-tab" type="button" role="tab" aria-selected="true">Masuk</button>
+                <button class="tab" id="signup-tab" type="button" role="tab" aria-selected="false">Daftar</button>
+            </div>
+            <form id="auth-form" class="form-grid">
+                <label>Email
+                    <input id="email" type="email" autocomplete="email" required>
+                </label>
+                <label>Kata sandi
+                    <input id="password" type="password" minlength="6" autocomplete="current-password" required>
+                </label>
+                <button class="button button-primary" id="auth-submit" type="submit">Masuk</button>
+            </form>
+            <p class="muted small">Gunakan akun demo khusus untuk presentasi. Jangan gunakan kata sandi penting.</p>
+        </section>
+
+        <section class="panel profile-panel" id="profile-panel" hidden>
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">PROFIL GALERI</p>
+                    <h2>Siapkan halamanmu</h2>
+                </div>
+            </div>
+            <form id="profile-form" class="form-grid two-columns">
+                <label>Nama tampilan
+                    <input id="display-name" maxlength="60" required>
+                </label>
+                <label>Username untuk link
+                    <input id="username" maxlength="30" pattern="[a-z0-9\-]+" placeholder="contoh: gina-karya" required>
+                    <span class="field-help">Huruf kecil, angka, dan tanda hubung saja.</span>
+                </label>
+                <button class="button button-primary" type="submit">Simpan profil</button>
+            </form>
+        </section>
+
+        <section class="dashboard" id="dashboard" hidden>
+            <section class="panel upload-panel">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">GALERI SAYA</p>
+                        <h2>Tambahkan karya</h2>
+                    </div>
+                </div>
+                <form id="upload-form" class="form-grid two-columns">
+                    <label>Judul karya
+                        <input id="work-title" maxlength="100" required>
+                    </label>
+                    <label>Tanggal karya
+                        <input id="work-date" type="date">
+                    </label>
+                    <label class="full-width">Deskripsi
+                        <textarea id="work-description" rows="3" maxlength="1000"></textarea>
+                    </label>
+                    <label class="full-width">Gambar karya
+                        <input id="work-image" type="file" accept="image/*" required>
+                        <span class="field-help">Pilih gambar berukuran maksimal 5 MB.</span>
+                    </label>
+                    <button class="button button-primary" type="submit">Unggah karya</button>
+                </form>
+            </section>
+            <section class="gallery-section">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">KOLEKSI</p>
+                        <h2 id="my-gallery-title">Karya saya</h2>
+                    </div>
+                    <span class="count" id="my-work-count"></span>
+                </div>
+                <div class="work-grid" id="my-works"></div>
+            </section>
+        </section>
+
+        <section class="gallery-section public-gallery" id="public-gallery" hidden>
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">GALERI YANG DIBAGIKAN</p>
+                    <h2 id="public-gallery-title">Galeri</h2>
+                </div>
+                <span class="count" id="public-work-count"></span>
+            </div>
+            <div class="work-grid" id="public-works"></div>
+        </section>
+
+        <footer class="site-footer">CreativSpace <span>·</span> Pamerkan proses, rayakan karya.</footer>
+    </main>
+</body>
+</html>
