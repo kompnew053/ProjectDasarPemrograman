@@ -60,8 +60,8 @@ body.is-masuk .topbar {
 
 .brand {
   color: var(--cream);
-  font: 700 18px "Poppins", sans-serif;
-  letter-spacing: 0.2px;
+  font: 700 24px "Cormorant Garamond", serif;
+  letter-spacing: 0.4px;
   text-decoration: none;
 }
 
@@ -131,7 +131,7 @@ body.is-masuk main {
 
 .page.active {
   display: block;
-  animation: rise 0.35s ease;
+  animation: rise 0.35s ease both;
 }
 
 @keyframes rise {
@@ -168,8 +168,8 @@ body.is-masuk main {
 
 .logo-xl {
   margin: 0;
-  font: 700 40px "Poppins", sans-serif;
-  letter-spacing: -0.5px;
+  font: 700 56px "Cormorant Garamond", serif;
+  letter-spacing: -0.8px;
 }
 
 .login-copy {

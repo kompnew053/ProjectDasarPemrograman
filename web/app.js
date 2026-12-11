@@ -206,15 +206,33 @@ async function renderGallery() {
 }
 
 async function renderDetail() {
-  const work = currentWorks.find(item => item.id === currentWorkId);
-  if (!work) {
+  const profile = publicProfile || currentProfile;
+  if (!profile) {
     $("#work-detail").innerHTML =
-      '<p class="empty">Karya ini tidak ditemukan.</p>';
+      '<p class="empty">Galeri tidak ditemukan.</p>';
     return;
   }
 
-  const ratings = await loadRatings();
-  const scores = ratings.get(work.id) || [];
+  let work;
+  let scores = [];
+  try {
+    await loadWorks(profile.id);
+    work = currentWorks.find(item => item.id === currentWorkId);
+    if (!work) {
+      $("#work-detail").innerHTML =
+        '<p class="empty">Karya ini tidak ditemukan.</p>';
+      return;
+    }
+
+    const ratings = await loadRatings();
+    scores = ratings.get(work.id) || [];
+  } catch (error) {
+    $("#work-detail").innerHTML =
+      '<p class="empty">Detail karya gagal dimuat.</p>';
+    showToast(`Detail karya gagal dimuat: ${error.message}`);
+    return;
+  }
+
   const isOwner = !publicProfile && Boolean(currentUser);
   const alreadyRated = localStorage.getItem(
     `creativspace-rated-${work.id}`,
