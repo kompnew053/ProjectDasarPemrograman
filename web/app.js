@@ -1,38 +1,45 @@
-// Replace these with the Project URL and anon/public key from Supabase Project Settings > API.
 const SUPABASE_URL = "https://xanxnmsqtreibtkweoch.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_llyzZ8A00-imLxHZL0AVzg_QLXb5V7i";
 const STORAGE_BUCKET = "works";
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
+const USERNAME_PATTERN = /^[a-z0-9_.-]{3,20}$/;
 
-const elements = {
-  notice: document.querySelector("#notice"),
-  setupPanel: document.querySelector("#setup-panel"),
-  authPanel: document.querySelector("#auth-panel"),
-  profilePanel: document.querySelector("#profile-panel"),
-  dashboard: document.querySelector("#dashboard"),
-  publicGallery: document.querySelector("#public-gallery"),
-  signOut: document.querySelector("#sign-out"),
-  shareLink: document.querySelector("#share-link"),
-  googleSignIn: document.querySelector("#google-sign-in"),
-  googleButtonLabel: document.querySelector("#google-button-label"),
-  profileForm: document.querySelector("#profile-form"),
-  uploadForm: document.querySelector("#upload-form"),
-  myWorks: document.querySelector("#my-works"),
-  publicWorks: document.querySelector("#public-works"),
-};
+const $ = selector => document.querySelector(selector);
+const $$ = selector => Array.from(document.querySelectorAll(selector));
+const escapeHtml = value =>
+  String(value ?? "").replace(
+    /[&<>"']/g,
+    character =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      })[character],
+  );
 
 let supabaseClient;
-let currentUser;
-let currentProfile;
+let currentUser = null;
+let currentProfile = null;
+let publicProfile = null;
+let currentWorks = [];
+let currentWorkId = null;
+let pendingImage = null;
+let toastTimer;
 
-function showNotice(message, type) {
-  elements.notice.textContent = message;
-  elements.notice.className = `notice visible ${type || ""}`;
+function showToast(message) {
+  const toast = $("#toast");
+  toast.textContent = message;
+  toast.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove("show"), 2400);
 }
 
-function hideNotice() {
-  elements.notice.textContent = "";
-  elements.notice.className = "notice";
+function setError(selector, message) {
+  const element = $(selector);
+  element.textContent = message || "";
+  element.hidden = !message;
 }
 
 function setBusy(button, busy, busyText) {
@@ -47,11 +54,16 @@ function setBusy(button, busy, busyText) {
   }
 }
 
-function makeElement(tag, className, text) {
-  const element = document.createElement(tag);
-  if (className) element.className = className;
-  if (text !== undefined) element.textContent = text;
-  return element;
+function getPublicUsername() {
+  return new URLSearchParams(location.search).get("user")?.toLowerCase() || null;
+}
+
+function getPublicGalleryUrl(username) {
+  const url = new URL(location.href);
+  url.hash = "";
+  url.search = "";
+  url.searchParams.set("user", username);
+  return url.toString();
 }
 
 function getVoterKey() {
@@ -64,220 +76,222 @@ function getVoterKey() {
   return key;
 }
 
-function safeFileName(name) {
-  return name
-    .normalize("NFKD")
-    .replace(/[^a-zA-Z0-9._-]/g, "-")
-    .replace(/-+/g, "-");
-}
-
 function formatDate(value) {
-  if (!value) return "Tanggal tidak dicantumkan";
-  const date = new Date(`${value}T00:00:00`);
-  return new Intl.DateTimeFormat("id-ID", { dateStyle: "long" }).format(date);
+  if (!value) return "";
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(new Date(`${value}T00:00:00`));
 }
 
-async function loadMyWorks() {
+function getImageUrl(filePath) {
+  return supabaseClient.storage.from(STORAGE_BUCKET).getPublicUrl(filePath).data
+    .publicUrl;
+}
+
+function closeMenu() {
+  $("#menu").hidden = true;
+  $("#menu-button").setAttribute("aria-expanded", "false");
+}
+
+function parseHash() {
+  const [route = "", id = ""] = location.hash
+    .replace(/^#\/?/, "")
+    .split("/");
+  return { route, id: decodeURIComponent(id) };
+}
+
+function navigate(route, id = "") {
+  const hash = id ? `#/${route}/${encodeURIComponent(id)}` : `#/${route}`;
+  if (location.hash !== hash) {
+    location.hash = hash;
+    return;
+  }
+  renderRoute();
+}
+
+async function getProfileForUser(userId) {
+  const { data, error } = await supabaseClient
+    .from("gallery_profiles")
+    .select("id, username, display_name")
+    .eq("id", userId)
+    .maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+async function loadWorks(profileId) {
   const { data, error } = await supabaseClient
     .from("works")
     .select(
       "id, owner_id, title, work_date, description, file_path, created_at",
     )
-    .eq("owner_id", currentUser.id)
+    .eq("owner_id", profileId)
     .order("created_at", { ascending: false });
-
   if (error) throw error;
-  await renderWorks(elements.myWorks, data || [], true);
-  document.querySelector("#my-work-count").textContent =
-    `${(data || []).length} karya`;
+  currentWorks = data || [];
 }
 
-async function loadPublicGallery(username) {
-  elements.publicGallery.hidden = false;
-  elements.dashboard.hidden = true;
-  elements.authPanel.hidden = true;
-  elements.profilePanel.hidden = true;
-
-  const { data: profile, error: profileError } = await supabaseClient
-    .from("gallery_profiles")
-    .select("id, username, display_name")
-    .eq("username", username)
-    .maybeSingle();
-
-  if (profileError) throw profileError;
-  if (!profile) {
-    document.querySelector("#public-gallery-title").textContent =
-      "Galeri tidak ditemukan";
-    elements.publicWorks.replaceChildren(
-      makeElement("p", "empty-state", "Username ini belum memiliki galeri."),
-    );
-    document.querySelector("#public-work-count").textContent = "";
-    return;
-  }
-
-  document.querySelector("#public-gallery-title").textContent =
-    `Galeri ${profile.display_name}`;
-  const { data: works, error: worksError } = await supabaseClient
-    .from("works")
-    .select(
-      "id, owner_id, title, work_date, description, file_path, created_at",
-    )
-    .eq("owner_id", profile.id)
-    .order("created_at", { ascending: false });
-
-  if (worksError) throw worksError;
-  const items = works || [];
-  await renderWorks(elements.publicWorks, items, false);
-  document.querySelector("#public-work-count").textContent =
-    `${items.length} karya`;
-}
-
-async function renderWorks(container, works, isOwner) {
-  container.replaceChildren();
-  if (works.length === 0) {
-    container.append(
-      makeElement(
-        "p",
-        "empty-state",
-        isOwner
-          ? "Belum ada karya. Unggah karya pertamamu di atas."
-          : "Galeri ini belum memiliki karya.",
-      ),
-    );
-    return;
-  }
-
-  const workIds = works.map((work) => work.id);
-  const { data: ratings, error } = await supabaseClient
+async function loadRatings() {
+  if (currentWorks.length === 0) return new Map();
+  const { data, error } = await supabaseClient
     .from("ratings")
     .select("work_id, score")
-    .in("work_id", workIds);
+    .in(
+      "work_id",
+      currentWorks.map(work => work.id),
+    );
   if (error) throw error;
 
-  const ratingByWork = new Map();
-  for (const rating of ratings || []) {
-    const values = ratingByWork.get(rating.work_id) || [];
-    values.push(rating.score);
-    ratingByWork.set(rating.work_id, values);
+  const ratings = new Map();
+  for (const rating of data || []) {
+    const scores = ratings.get(rating.work_id) || [];
+    scores.push(rating.score);
+    ratings.set(rating.work_id, scores);
   }
+  return ratings;
+}
 
-  for (const work of works) {
-    const card = makeElement("article", "work-card");
-    const { data: image } = supabaseClient.storage
-      .from(STORAGE_BUCKET)
-      .getPublicUrl(work.file_path);
-    const img = makeElement("img", "work-image");
-    img.src = image.publicUrl;
-    img.alt = `Karya: ${work.title}`;
-    img.loading = "lazy";
-    img.addEventListener(
-      "error",
-      () => {
-        img.alt = "Gambar tidak dapat dimuat";
-        img.classList.add("image-error");
-      },
-      { once: true },
-    );
+function ratingLabel(scores) {
+  if (!scores.length) return "Belum dinilai";
+  const average =
+    scores.reduce((total, score) => total + score, 0) / scores.length;
+  return `★ ${average.toFixed(1).replace(".", ",")}`;
+}
 
-    const content = makeElement("div", "work-content");
-    content.append(
-      makeElement("h3", "", work.title),
-      makeElement("p", "work-meta", formatDate(work.work_date)),
-      makeElement(
-        "p",
-        "work-description",
-        work.description || "Tidak ada deskripsi.",
-      ),
-    );
+async function renderGallery() {
+  const profile = publicProfile || currentProfile;
+  if (!profile) return;
 
-    const scores = ratingByWork.get(work.id) || [];
-    const average = scores.length
-      ? (
-          scores.reduce((total, score) => total + score, 0) / scores.length
-        ).toFixed(1)
-      : "—";
-    const ratingLine = makeElement("div", "rating-line");
-    ratingLine.append(
-      makeElement(
-        "span",
-        "rating-summary",
-        `★ ${average} · ${scores.length} rating`,
-      ),
-    );
+  $("#gallery-name").textContent = profile.display_name;
+  $("#gallery-handle").textContent = `@${profile.username}`;
+  $("#upload-link").hidden = Boolean(publicProfile);
 
-    if (!isOwner) {
-      const form = makeElement("form", "rating-form");
-      const select = makeElement("select");
-      select.setAttribute("aria-label", `Pilih rating untuk ${work.title}`);
-      select.required = true;
-      select.append(new Option("Nilai", ""));
-      for (let score = 1; score <= 5; score++) {
-        select.append(new Option(`${score} bintang`, String(score)));
-      }
-      const submit = makeElement("button", "rating-button", "Kirim");
-      submit.type = "submit";
-      form.append(select, submit);
-      if (localStorage.getItem(`creativspace-rated-${work.id}`)) {
-        select.disabled = true;
-        submit.disabled = true;
-        submit.textContent = "Sudah dinilai";
-      }
-      form.addEventListener("submit", (event) =>
-        submitRating(event, work.id, select, submit),
-      );
-      ratingLine.append(form);
+  try {
+    await loadWorks(profile.id);
+    const ratings = await loadRatings();
+    const grid = $("#gallery-grid");
+
+    if (currentWorks.length === 0) {
+      grid.innerHTML = `<p class="empty">${
+        publicProfile
+          ? "Galeri ini belum memiliki karya."
+          : "Belum ada karya. Tekan tombol + untuk mengunggah karya pertama."
+      }</p>`;
+      return;
     }
 
-    content.append(ratingLine);
-    if (isOwner) {
-      const remove = makeElement("button", "delete-button", "Hapus karya");
-      remove.type = "button";
-      remove.addEventListener("click", () => deleteWork(work, remove));
-      content.append(remove);
-    }
-    card.append(img, content);
-    container.append(card);
+    grid.innerHTML = currentWorks
+      .map(work => {
+        const scores = ratings.get(work.id) || [];
+        return `
+          <a class="card" href="#/karya/${encodeURIComponent(work.id)}">
+            <div class="thumb">
+              <img src="${escapeHtml(getImageUrl(work.file_path))}" alt="${escapeHtml(work.title)}" loading="lazy">
+            </div>
+            <div class="card-meta">
+              <div class="card-top">
+                <h3>${escapeHtml(work.title)}</h3>
+                <span class="rate">${ratingLabel(scores)}</span>
+              </div>
+              <p>${escapeHtml(formatDate(work.work_date))}</p>
+            </div>
+          </a>`;
+      })
+      .join("");
+  } catch (error) {
+    showToast(`Galeri gagal dimuat: ${error.message}`);
   }
 }
 
-async function submitRating(event, workId, select, button) {
-  event.preventDefault();
-  hideNotice();
-  setBusy(button, true, "Mengirim...");
+async function renderDetail() {
+  const work = currentWorks.find(item => item.id === currentWorkId);
+  if (!work) {
+    $("#work-detail").innerHTML =
+      '<p class="empty">Karya ini tidak ditemukan.</p>';
+    return;
+  }
+
+  const ratings = await loadRatings();
+  const scores = ratings.get(work.id) || [];
+  const isOwner = !publicProfile && Boolean(currentUser);
+  const alreadyRated = localStorage.getItem(
+    `creativspace-rated-${work.id}`,
+  );
+
+  $("#work-detail").innerHTML = `
+    <div class="detail-art">
+      <img src="${escapeHtml(getImageUrl(work.file_path))}" alt="${escapeHtml(work.title)}">
+    </div>
+    <div class="detail-info">
+      <div class="card-top">
+        <h1>${escapeHtml(work.title)}</h1>
+        <div class="rate-block">
+          <span class="rate">${ratingLabel(scores)}</span>
+          ${scores.length ? `<small>dari ${scores.length} penilaian</small>` : ""}
+        </div>
+      </div>
+      <p class="muted">${escapeHtml(formatDate(work.work_date))}</p>
+      <p class="description">${escapeHtml(work.description || "")}</p>
+      ${
+        isOwner
+          ? '<button class="delete-button" id="delete-work" type="button">Hapus karya</button>'
+          : `
+            <div class="vote">
+              <p class="vote-title">Beri rating 1-5</p>
+              <div class="stars" role="group" aria-label="Beri rating 1 sampai 5">
+                ${[1, 2, 3, 4, 5]
+                  .map(
+                    score =>
+                      `<button type="button" class="star-btn" data-vote="${score}" ${
+                        alreadyRated ? "disabled" : ""
+                      }>${score}</button>`,
+                  )
+                  .join("")}
+              </div>
+              <p class="vote-note">${
+                alreadyRated
+                  ? "Terima kasih! Rating Anda sudah tersimpan."
+                  : "Pilih angka untuk memberi rating."
+              }</p>
+            </div>`
+      }
+    </div>`;
+
+  $("#work-detail").querySelectorAll("[data-vote]").forEach(button => {
+    button.addEventListener("click", () =>
+      submitRating(work.id, Number(button.dataset.vote)),
+    );
+  });
+  $("#delete-work")?.addEventListener("click", () => deleteWork(work));
+}
+
+async function submitRating(workId, score) {
   try {
     const { error } = await supabaseClient.from("ratings").insert({
       work_id: workId,
       voter_key: getVoterKey(),
-      score: Number(select.value),
+      score,
     });
     if (error) throw error;
     localStorage.setItem(`creativspace-rated-${workId}`, "true");
-    showNotice("Terima kasih, ratingmu sudah tersimpan.", "success");
-    const username = new URLSearchParams(location.search).get("user");
-    if (username) await loadPublicGallery(username);
+    showToast("Rating Anda tersimpan");
+    await renderDetail();
   } catch (error) {
-    showNotice(`Rating gagal disimpan: ${error.message}`, "error");
-    setBusy(button, false);
+    showToast(`Rating gagal disimpan: ${error.message}`);
   }
 }
 
-async function deleteWork(work, button) {
+async function deleteWork(work) {
   if (!window.confirm(`Hapus karya "${work.title}"?`)) return;
-  hideNotice();
-  setBusy(button, true, "Menghapus...");
   try {
     const { data: removedFiles, error: fileError } = await supabaseClient.storage
       .from(STORAGE_BUCKET)
       .remove([work.file_path]);
     if (fileError) throw fileError;
-
-    const fileWasRemoved = (removedFiles || []).some(
-      file => file.name === work.file_path,
-    );
-    if (!fileWasRemoved) {
-      throw new Error(
-        "Supabase Storage tidak mengonfirmasi penghapusan gambar. Pastikan policy SELECT dan DELETE untuk bucket 'works' sudah dibuat, lalu coba lagi.",
-      );
+    if (!(removedFiles || []).some(file => file.name === work.file_path)) {
+      throw new Error("File gambar tidak dikonfirmasi terhapus.");
     }
 
     const { data: deletedWork, error: rowError } = await supabaseClient
@@ -287,31 +301,42 @@ async function deleteWork(work, button) {
       .select("id")
       .maybeSingle();
     if (rowError) throw rowError;
-    if (!deletedWork) {
-      throw new Error(
-        "Gambar berhasil dihapus, tetapi baris karya tidak terhapus. Periksa policy DELETE pada tabel works.",
-      );
-    }
+    if (!deletedWork) throw new Error("Baris karya tidak terhapus.");
 
-    showNotice("Karya dan file gambarnya berhasil dihapus.", "success");
-    await loadMyWorks();
+    showToast("Karya berhasil dihapus");
+    navigate("galeri");
   } catch (error) {
-    showNotice(`Karya gagal dihapus: ${error.message}`, "error");
-    setBusy(button, false);
+    showToast(`Karya gagal dihapus: ${error.message}`);
   }
+}
+
+function updateLinkPreview() {
+  const username = $("#username").value.trim().toLowerCase();
+  $("#link-preview").textContent = `Link Anda: creativspace/@${username || "username"}`;
 }
 
 async function saveProfile(event) {
   event.preventDefault();
-  hideNotice();
-  const button = elements.profileForm.querySelector("button[type='submit']");
+  const displayName = $("#display-name").value.trim();
+  const username = $("#username").value.trim().toLowerCase();
+  const nameIsValid = displayName.length > 0;
+  const usernameIsValid = USERNAME_PATTERN.test(username);
+
+  setError(
+    "#display-name-error",
+    nameIsValid ? "" : "Nama tampilan wajib diisi.",
+  );
+  setError(
+    "#username-error",
+    usernameIsValid
+      ? ""
+      : "Gunakan 3–20 huruf, angka, titik, strip, atau garis bawah.",
+  );
+  if (!nameIsValid || !usernameIsValid) return;
+
+  const button = event.currentTarget.querySelector('button[type="submit"]');
   setBusy(button, true, "Menyimpan...");
   try {
-    const username = document
-      .querySelector("#username")
-      .value.trim()
-      .toLowerCase();
-    const displayName = document.querySelector("#display-name").value.trim();
     const { data, error } = await supabaseClient
       .from("gallery_profiles")
       .upsert(
@@ -322,127 +347,195 @@ async function saveProfile(event) {
       .single();
     if (error) throw error;
     currentProfile = data;
-    showNotice("Profil tersimpan. Link galeri siap dibagikan.", "success");
-    await showDashboard();
+    showToast("Profil tersimpan");
+    navigate("galeri");
   } catch (error) {
-    showNotice(`Profil gagal disimpan: ${error.message}`, "error");
+    showToast(`Profil gagal disimpan: ${error.message}`);
   } finally {
     setBusy(button, false);
   }
 }
 
+function resetUploadForm() {
+  pendingImage = null;
+  $("#upload-form").reset();
+  $("#work-date").value = new Date().toISOString().slice(0, 10);
+  $("#image-preview").className = "drop-text";
+  $("#image-preview").textContent = "Pilih karya";
+  setError("#image-error", "");
+  setError("#title-error", "");
+  $("#upload-button").disabled = false;
+}
+
+function safeFileName(name) {
+  return name
+    .normalize("NFKD")
+    .replace(/[^a-zA-Z0-9._-]/g, "-")
+    .replace(/-+/g, "-");
+}
+
 async function uploadWork(event) {
   event.preventDefault();
-  hideNotice();
-  const button = elements.uploadForm.querySelector("button[type='submit']");
-  const file = document.querySelector("#work-image").files[0];
-  if (!file) {
-    showNotice("Pilih file gambar terlebih dahulu.", "error");
-    return;
-  }
+  const file = $("#work-image").files[0];
+  const title = $("#work-title").value.trim();
+  const date = $("#work-date").value || null;
+  const description = $("#work-description").value.trim() || null;
+
+  setError("#image-error", file ? "" : "Pilih karya terlebih dahulu.");
+  setError("#title-error", title ? "" : "Judul wajib diisi.");
+  if (!file || !title) return;
   if (!file.type.startsWith("image/")) {
-    showNotice("File yang dipilih harus berupa gambar.", "error");
+    setError("#image-error", "File yang dipilih harus berupa gambar.");
     return;
   }
   if (file.size > MAX_IMAGE_SIZE) {
-    showNotice("Ukuran gambar maksimal 5 MB.", "error");
+    setError("#image-error", "Ukuran gambar maksimal 5 MB.");
     return;
   }
 
+  const button = $("#upload-button");
   setBusy(button, true, "Mengunggah...");
-  hideNotice();
   const filePath = `${currentUser.id}/${crypto.randomUUID()}-${safeFileName(file.name)}`;
-  let uploadCompleted = false;
+  let uploaded = false;
+
   try {
     const { error: uploadError } = await supabaseClient.storage
       .from(STORAGE_BUCKET)
       .upload(filePath, file, { upsert: false, contentType: file.type });
     if (uploadError) throw uploadError;
-    uploadCompleted = true;
+    uploaded = true;
 
     const { error: insertError } = await supabaseClient.from("works").insert({
       owner_id: currentUser.id,
-      title: document.querySelector("#work-title").value.trim(),
-      work_date: document.querySelector("#work-date").value || null,
-      description:
-        document.querySelector("#work-description").value.trim() || null,
+      title,
+      work_date: date,
+      description,
       file_path: filePath,
     });
     if (insertError) throw insertError;
 
-    elements.uploadForm.reset();
-    showNotice("Karya berhasil diunggah.", "success");
-    await loadMyWorks();
+    showToast("Karya berhasil diunggah");
+    navigate("galeri");
   } catch (error) {
-    if (uploadCompleted) {
-      const { error: cleanupError } = await supabaseClient.storage
-        .from(STORAGE_BUCKET)
-        .remove([filePath]);
-      if (cleanupError) {
-        showNotice(
-          `Data karya gagal disimpan (${error.message}) dan file sementara belum terhapus (${cleanupError.message}).`,
-          "error",
-        );
-      } else {
-        showNotice(`Karya gagal disimpan: ${error.message}`, "error");
-      }
-    } else {
-      showNotice(`Gambar gagal diunggah: ${error.message}`, "error");
+    if (uploaded) {
+      await supabaseClient.storage.from(STORAGE_BUCKET).remove([filePath]);
     }
+    showToast(`Karya gagal diunggah: ${error.message}`);
   } finally {
     setBusy(button, false);
   }
 }
 
-async function showDashboard() {
-  elements.authPanel.hidden = true;
-  elements.publicGallery.hidden = true;
-  elements.profilePanel.hidden = Boolean(currentProfile);
-  elements.dashboard.hidden = !currentProfile;
-  elements.signOut.hidden = false;
-  elements.shareLink.hidden = !currentProfile;
+async function renderRoute() {
+  const { route, id } = parseHash();
+  const publicUsername = getPublicUsername();
+  const isPublic = Boolean(publicUsername);
+  let targetRoute = route;
 
-  if (!currentProfile) return;
+  if (isPublic) {
+    if (!["galeri", "karya"].includes(route)) targetRoute = "galeri";
+  } else if (!currentUser) {
+    targetRoute = "masuk";
+  } else if (!currentProfile) {
+    targetRoute = "profil";
+  } else if (!["galeri", "karya", "unggah", "profil"].includes(route)) {
+    targetRoute = "galeri";
+  }
 
-  document.querySelector("#username").value = currentProfile.username;
-  document.querySelector("#display-name").value = currentProfile.display_name;
-  document.querySelector("#my-gallery-title").textContent =
-    `Karya ${currentProfile.display_name}`;
-  const url = new URL(location.href);
-  url.search = "";
-  url.searchParams.set("user", currentProfile.username);
-  elements.shareLink.href = url.toString();
-  await loadMyWorks();
-}
-
-async function handleSession(session) {
-  currentUser = session ? session.user : null;
-  currentProfile = null;
-  elements.signOut.hidden = !currentUser;
-
-  if (!currentUser) {
-    elements.dashboard.hidden = true;
-    elements.profilePanel.hidden = true;
-    elements.shareLink.hidden = true;
-    if (!new URLSearchParams(location.search).has("user"))
-      elements.authPanel.hidden = false;
+  if (targetRoute !== route) {
+    location.hash = `#/${targetRoute}`;
     return;
   }
 
-  const { data, error } = await supabaseClient
-    .from("gallery_profiles")
-    .select("id, username, display_name")
-    .eq("id", currentUser.id)
-    .maybeSingle();
-  if (error) throw error;
-  currentProfile = data;
-  await showDashboard();
+  document.body.classList.toggle("is-masuk", targetRoute === "masuk");
+  $("#menu-wrap").hidden = isPublic || !currentUser;
+  $$(".page").forEach(page =>
+    page.classList.toggle("active", page.dataset.route === targetRoute),
+  );
+  closeMenu();
+
+  if (targetRoute === "profil" && currentProfile) {
+    $("#display-name").value = currentProfile.display_name;
+    $("#username").value = currentProfile.username;
+    updateLinkPreview();
+  }
+
+  if (targetRoute === "galeri") {
+    await renderGallery();
+  }
+
+  if (targetRoute === "karya") {
+    currentWorkId = id;
+    await renderDetail();
+  }
+
+  if (targetRoute === "unggah") resetUploadForm();
+  window.scrollTo(0, 0);
 }
 
-async function signInWithGoogle() {
-  hideNotice();
-  const button = elements.googleSignIn;
-  const label = elements.googleButtonLabel;
+async function handleSession(session) {
+  currentUser = session?.user || null;
+  currentProfile = null;
+
+  if (!currentUser) {
+    publicProfile = null;
+    await renderRoute();
+    return;
+  }
+
+  try {
+    currentProfile = await getProfileForUser(currentUser.id);
+    await renderRoute();
+  } catch (error) {
+    showToast(`Profil gagal dimuat: ${error.message}`);
+  }
+}
+
+async function startApp() {
+  supabaseClient = window.supabase.createClient(
+    SUPABASE_URL,
+    SUPABASE_ANON_KEY,
+  );
+
+  const publicUsername = getPublicUsername();
+  if (publicUsername) {
+    try {
+      const { data, error } = await supabaseClient
+        .from("gallery_profiles")
+        .select("id, username, display_name")
+        .eq("username", publicUsername)
+        .maybeSingle();
+      if (error) throw error;
+      publicProfile = data;
+      if (!publicProfile) {
+        $("#gallery-grid").innerHTML =
+          '<p class="empty">Galeri tidak ditemukan.</p>';
+      }
+      await renderRoute();
+    } catch (error) {
+      showToast(`Galeri gagal dimuat: ${error.message}`);
+    }
+  } else {
+    const { data, error } = await supabaseClient.auth.getSession();
+    if (error) {
+      showToast(`Sesi gagal dimuat: ${error.message}`);
+    } else {
+      await handleSession(data.session);
+    }
+  }
+
+  supabaseClient.auth.onAuthStateChange((_event, session) => {
+    if (!getPublicUsername()) {
+      handleSession(session).catch(error =>
+        showToast(`Akun gagal dimuat: ${error.message}`),
+      );
+    }
+  });
+}
+
+$("#google-sign-in").addEventListener("click", async () => {
+  const button = $("#google-sign-in");
+  const label = $("#google-button-label");
   button.disabled = true;
   label.textContent = "Menghubungkan ke Google...";
   try {
@@ -453,75 +546,56 @@ async function signInWithGoogle() {
     });
     if (error) throw error;
   } catch (error) {
-    showNotice(`Gagal melanjutkan dengan Google: ${error.message}`, "error");
-  } finally {
+    showToast(`Gagal masuk dengan Google: ${error.message}`);
     button.disabled = false;
-    label.textContent = "Lanjutkan dengan Google";
-  }
-}
-
-async function startApp() {
-  if (
-    SUPABASE_URL.includes("PASTE_YOUR") ||
-    SUPABASE_ANON_KEY.includes("PASTE_YOUR")
-  ) {
-    elements.setupPanel.hidden = false;
-    elements.authPanel.hidden = true;
-    return;
-  }
-
-  supabaseClient = window.supabase.createClient(
-    SUPABASE_URL,
-    SUPABASE_ANON_KEY,
-  );
-  const username = new URLSearchParams(location.search).get("user");
-  if (username) {
-    try {
-      await loadPublicGallery(username.toLowerCase());
-    } catch (error) {
-      showNotice(`Galeri gagal dimuat: ${error.message}`, "error");
-    }
-  } else {
-    elements.authPanel.hidden = false;
-    try {
-      const { data, error } = await supabaseClient.auth.getSession();
-      if (error) throw error;
-      await handleSession(data.session);
-    } catch (error) {
-      showNotice(`Sesi gagal dimuat: ${error.message}`, "error");
-    }
-  }
-
-  supabaseClient.auth.onAuthStateChange((_event, session) => {
-    handleSession(session).catch((error) =>
-      showNotice(`Akun gagal dimuat: ${error.message}`, "error"),
-    );
-  });
-}
-
-elements.googleSignIn.addEventListener("click", signInWithGoogle);
-elements.profileForm.addEventListener("submit", saveProfile);
-elements.uploadForm.addEventListener("submit", uploadWork);
-elements.signOut.addEventListener("click", async () => {
-  const { error } = await supabaseClient.auth.signOut();
-  if (error) showNotice(`Gagal keluar: ${error.message}`, "error");
-  else {
-    elements.publicGallery.hidden = true;
-    elements.authPanel.hidden = false;
-    hideNotice();
+    label.textContent = "Masuk dengan Google";
   }
 });
-elements.shareLink.addEventListener("click", async (event) => {
-  event.preventDefault();
+
+$("#profile-form").addEventListener("submit", saveProfile);
+$("#username").addEventListener("input", updateLinkPreview);
+$("#upload-form").addEventListener("submit", uploadWork);
+$("#work-image").addEventListener("change", event => {
+  const file = event.target.files[0];
+  setError("#image-error", "");
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    $("#image-preview").className = "";
+    $("#image-preview").innerHTML = `<img src="${reader.result}" alt="Pratinjau karya">`;
+  };
+  reader.onerror = () =>
+    setError("#image-error", "File ini tidak bisa dibuka. Pilih gambar lain.");
+  reader.readAsDataURL(file);
+});
+
+$("#menu-button").addEventListener("click", event => {
+  event.stopPropagation();
+  const open = $("#menu").hidden;
+  $("#menu").hidden = !open;
+  $("#menu-button").setAttribute("aria-expanded", String(open));
+});
+
+document.addEventListener("click", event => {
+  if (!$("#menu-wrap").contains(event.target)) closeMenu();
+});
+
+$("#share-button").addEventListener("click", async () => {
+  closeMenu();
+  const url = getPublicGalleryUrl(currentProfile.username);
   try {
-    await navigator.clipboard.writeText(elements.shareLink.href);
-    showNotice("Link galeri berhasil disalin.", "success");
-  } catch (error) {
-    showNotice(
-      `Tidak bisa menyalin link otomatis. Salin alamat ini: ${elements.shareLink.href}`,
-      "error",
-    );
+    await navigator.clipboard.writeText(url);
+    showToast("Tautan galeri disalin");
+  } catch {
+    showToast(url);
   }
 });
 
+$("#logout-button").addEventListener("click", async () => {
+  closeMenu();
+  const { error } = await supabaseClient.auth.signOut();
+  if (error) showToast(`Gagal keluar: ${error.message}`);
+});
+
+window.addEventListener("hashchange", renderRoute);
 startApp();
