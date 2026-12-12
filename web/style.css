@@ -401,7 +401,6 @@ body.is-masuk main {
 }
 
 .rate-block {
-  flex-shrink: 0;
   text-align: right;
 }
 

@@ -4,11 +4,15 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#3d3650" />
+    <meta
+      name="description"
+      content="CreativSpace: galeri untuk memamerkan dan membagikan karya kreatif Anda."
+    />
     <title>CreativSpace</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=DM+Sans:wght@400;500;600&family=Poppins:wght@400;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=DM+Sans:wght@400;500;600&family=Playfair+Display:wght@700&family=Poppins:wght@400;600;700&display=swap"
       rel="stylesheet"
     />
     <link rel="stylesheet" href="style.css" />
@@ -45,15 +49,14 @@
       </div>
     </header>
 
-    <main>
-      <p class="toast" id="toast" role="status" aria-live="polite"></p>
+    <!-- Tumpukan notifikasi (sukses / gagal / info) -->
+    <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
+    <main>
+      <!-- ============ MASUK ============ -->
       <section class="page" data-route="masuk">
         <div class="login">
           <h1 class="logo-xl">CreativSpace</h1>
-          <p class="login-copy">
-            Pamerkan karya, bagikan cerita, dan dapatkan apresiasi.
-          </p>
           <button class="google-btn" id="google-sign-in" type="button">
             <span class="google-mark" aria-hidden="true">G</span>
             <span id="google-button-label">Masuk dengan Google</span>
@@ -61,6 +64,7 @@
         </div>
       </section>
 
+      <!-- ============ PROFIL ============ -->
       <section class="page" data-route="profil">
         <div class="narrow">
           <h1 class="page-title">Profil Anda</h1>
@@ -88,6 +92,7 @@
               <p class="hint-small" id="link-preview">
                 Link Anda: creativspace/@username
               </p>
+              <p class="hint-small status" id="username-status"></p>
               <p class="error" id="username-error" hidden></p>
             </div>
             <button class="btn-primary" type="submit">Simpan</button>
@@ -95,12 +100,31 @@
         </div>
       </section>
 
+      <!-- ============ GALERI ============ -->
       <section class="page" data-route="galeri">
         <div class="gallery-head">
-          <h1 id="gallery-name">Nama pengguna</h1>
-          <p class="handle" id="gallery-handle"></p>
+          <h1 id="gallery-name"><b>Nama pengguna</b></h1>
+          <div class="handle-row">
+            <p class="handle" id="gallery-handle"></p>
+          </div>
+          <hr class="hr" />
         </div>
-        <div class="grid" id="gallery-grid"></div>
+
+        <!-- Jumlah karya + urutkan -->
+        <div class="toolbar" id="toolbar" hidden>
+          <div class="toolbar-row">
+            <p class="result-count" id="result-count" aria-live="polite"></p>
+            <select class="sort" id="sort-select" aria-label="Urutkan karya">
+              <option value="newest">Terbaru</option>
+              <option value="oldest">Terlama</option>
+              <option value="rating">Rating tertinggi</option>
+              <option value="title">Judul A–Z</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid" id="gallery-grid" aria-busy="false"></div>
+
         <a
           class="fab"
           id="upload-link"
@@ -111,19 +135,33 @@
         >
       </section>
 
+      <!-- ============ DETAIL KARYA ============ -->
       <section class="page" data-route="karya">
-        <a class="back" id="back-link" href="#/galeri">Kembali</a>
-        <div class="detail" id="work-detail"></div>
+        <a class="back-link" href="#/galeri">← Kembali ke galeri</a>
+        <div class="detail" id="work-detail" aria-live="polite"></div>
+        <!-- Tombol hapus karya (hanya pemilik) berada di bagian bawah halaman -->
+        <div class="detail-actions" id="detail-actions"></div>
       </section>
 
+      <!-- ============ UNGGAH ============ -->
       <section class="page" data-route="unggah">
+        <a class="back-link" href="#/galeri">← Kembali ke galeri</a>
         <h1 class="page-title">Unggah karya</h1>
         <form class="upload-form" id="upload-form" novalidate>
           <div class="upload-left">
             <label class="drop" id="drop-zone">
-              <input id="work-image" type="file" accept="image/*" />
+              <input id="work-image" type="file" />
               <span class="drop-text" id="image-preview">Pilih karya</span>
+              <span class="drop-hint" id="drop-hint"
+                >atau seret file ke sini</span
+              >
             </label>
+            <div class="file-info" id="file-info" hidden>
+              <span class="file-name" id="file-name"></span>
+              <button class="link-btn" id="remove-image" type="button">
+                Hapus
+              </button>
+            </div>
             <p class="error" id="image-error" hidden></p>
           </div>
           <div class="upload-right">
@@ -135,6 +173,7 @@
                 maxlength="60"
                 placeholder="Judul karya"
               />
+              <p class="hint-small counter" id="title-counter">0/60</p>
               <p class="error" id="title-error" hidden></p>
             </div>
             <div class="field">
@@ -149,6 +188,7 @@
                 maxlength="600"
                 placeholder="Ceritakan karya Anda"
               ></textarea>
+              <p class="hint-small counter" id="description-counter">0/600</p>
             </div>
             <button class="btn-primary" id="upload-button" type="submit">
               Unggah
@@ -157,5 +197,68 @@
         </form>
       </section>
     </main>
+
+    <!-- ============ DIALOG / MODAL ============ -->
+    <dialog
+      class="dialog"
+      id="confirm-dialog"
+      aria-labelledby="confirm-title"
+      aria-describedby="confirm-message"
+    >
+      <form method="dialog" class="dialog-body">
+        <h2 id="confirm-title"></h2>
+        <p id="confirm-message"></p>
+        <div class="dialog-actions">
+          <button
+            class="btn-ghost"
+            id="confirm-cancel"
+            value="cancel"
+            autofocus
+          >
+            Batal
+          </button>
+          <button class="btn-solid" id="confirm-ok" value="ok">Ya</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog class="dialog" id="share-dialog" aria-labelledby="share-title">
+      <div class="dialog-body">
+        <h2 id="share-title">Bagikan galeri</h2>
+        <p>
+          Siapa pun yang memiliki tautan ini dapat melihat dan menilai karya
+          Anda.
+        </p>
+        <div class="copy-row">
+          <input
+            id="share-url"
+            type="text"
+            readonly
+            aria-label="Tautan galeri"
+          />
+          <button class="btn-solid" id="share-copy" type="button">Salin</button>
+        </div>
+        <div class="dialog-actions">
+          <button class="btn-ghost" id="share-native" type="button" hidden>
+            Bagikan…
+          </button>
+          <button class="btn-ghost" id="share-close" type="button">
+            Tutup
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog class="dialog lightbox" id="lightbox" aria-label="Pratinjau karya">
+      <button
+        class="lightbox-close"
+        id="lightbox-close"
+        type="button"
+        aria-label="Tutup"
+      >
+        ×
+      </button>
+      <img id="lightbox-img" alt="" />
+    </dialog>
   </body>
 </html>
