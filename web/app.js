@@ -969,7 +969,7 @@ async function renderGallery(token) {
   const bioText = profile.bio?.trim() || "";
   $("#gallery-bio").textContent = bioText;
   $("#gallery-bio").hidden = !bioText;
-  $("#share-button").hidden = false;
+  $("#share-button").hidden = Boolean(state.publicProfile);
   const avatar = $("#gallery-avatar");
   avatar.hidden = !profile.avatar_path;
   if (profile.avatar_path) {
@@ -1133,12 +1133,12 @@ async function renderDetail(id, token) {
   document.title = `${work.title} · CreativSpace`;
   const isOwner = !state.publicProfile && Boolean(state.user);
   box.innerHTML = detailTemplate(work, isOwner);
-  // Urutan tombol bawah: Edit karya | Bagikan karya | Hapus karya
+  // Urutan tombol bawah: Edit karya | Bagikan karya | Hapus karya (khusus pemilik)
   $("#detail-actions").innerHTML = isOwner
     ? '<a class="edit-button" id="edit-work" href="#/edit/' +
       encodeURIComponent(work.id) +
       '">Edit karya</a><button class="share-work-button" id="share-work" type="button">Bagikan karya</button><button class="delete-button" id="delete-work" type="button">Hapus karya</button>'
-    : '<button class="share-work-button" id="share-work" type="button">Bagikan karya</button>';
+    : "";
 
   const img = box.querySelector(".detail-art img");
   if (img) {
