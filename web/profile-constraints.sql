@@ -28,3 +28,13 @@ end $$;
 -- Pastikan username tetap unik.
 create unique index if not exists gallery_profiles_username_key
     on public.gallery_profiles(username);
+
+-- Foto profil disimpan sebagai path pada bucket avatars.
+alter table public.gallery_profiles
+    add column if not exists avatar_path text;
+
+-- Deskripsi / bio artist ditampilkan di header galeri.
+alter table public.gallery_profiles
+    add column if not exists bio text;
+
+notify pgrst, 'reload schema';

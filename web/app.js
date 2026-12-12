@@ -6,14 +6,19 @@
 const SUPABASE_URL = "https://xanxnmsqtreibtkweoch.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_llyzZ8A00-imLxHZL0AVzg_QLXb5V7i";
 const STORAGE_BUCKET = "works";
+const AVATAR_BUCKET = "avatars";
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // batas gambar setelah dikompres
 const MAX_FILE_SIZE = 25 * 1024 * 1024; // batas file non-gambar (video, PDF, dll)
 const MAX_ORIGINAL_SIZE = 15 * 1024 * 1024; // batas file asli (sebelum dikompres)
 const MAX_IMAGE_DIMENSION = 1920; // sisi terpanjang setelah dikompres
 const COMPRESS_THRESHOLD = 1024 * 1024; // file < 1 MB tidak dikompres
 const USERNAME_PATTERN = /^[a-z0-9_.-]{3,20}$/;
-const WORK_COLUMNS =
+const BASE_PROFILE_COLUMNS = "id, username, display_name, avatar_path";
+const PROFILE_COLUMNS = "id, username, display_name, avatar_path, bio";
+const BASE_WORK_COLUMNS =
   "id, owner_id, title, work_date, description, file_path, created_at";
+const WORK_COLUMNS =
+  "id, owner_id, title, work_date, description, medium, tags, file_path, created_at";
 const RATING_LABELS = [
   "Kurang",
   "Cukup",
@@ -125,6 +130,11 @@ const state = {
   stats: new Map(), // workId -> { sum, count }
   worksFor: null, // id profil yang datanya sedang tersimpan di works
   sort: "newest",
+  draftSort: "newest",
+  activeTag: null,
+  hasMetadataColumns: true,
+  hasProfileBioColumn: true,
+  shareContext: null,
   currentWorkId: null,
   activeRoute: null,
   galleryScroll: 0,
@@ -132,6 +142,9 @@ const state = {
   highlightId: null,
   pendingFile: null,
   previewUrl: null,
+  pendingAvatarFile: null,
+  avatarPreviewUrl: null,
+  editingWorkId: null,
   imageTicket: 0,
   usernameTicket: 0,
   usernameTaken: null,
@@ -285,6 +298,14 @@ function getPublicGalleryUrl(username) {
   return url.toString();
 }
 
+function getPublicWorkUrl(username, workId) {
+  const url = new URL(location.href);
+  url.search = "";
+  url.searchParams.set("user", username);
+  url.hash = `#/karya/${encodeURIComponent(workId)}`;
+  return url.toString();
+}
+
 function getVoterKey() {
   const keyName = "creativspace-voter-key";
   let key = store.get(keyName);
@@ -309,9 +330,30 @@ function getImageUrl(filePath) {
     .publicUrl;
 }
 
+function getAvatarUrl(filePath) {
+  return state.client.storage.from(AVATAR_BUCKET).getPublicUrl(filePath).data
+    .publicUrl;
+}
+
 function closeMenu() {
   $("#menu").hidden = true;
   $("#menu-button").setAttribute("aria-expanded", "false");
+}
+
+function closeSortPopover() {
+  const popover = $("#sort-popover");
+  if (!popover || popover.hidden) return;
+  popover.hidden = true;
+  $("#sort-button").setAttribute("aria-expanded", "false");
+}
+
+function openSortPopover() {
+  state.draftSort = state.sort;
+  $$('#sort-popover input[name="work-sort"]').forEach((input) => {
+    input.checked = input.value === state.draftSort;
+  });
+  $("#sort-popover").hidden = false;
+  $("#sort-button").setAttribute("aria-expanded", "true");
 }
 
 function parseHash() {
@@ -331,14 +373,40 @@ function navigate(route, id = "") {
 /* =====================================================================
    LAPISAN DATA (Supabase)
    ===================================================================== */
-async function getProfileForUser(userId) {
+async function fetchProfileBy(column, value) {
   const { data, error } = await state.client
     .from("gallery_profiles")
-    .select("id, username, display_name")
-    .eq("id", userId)
+    .select(PROFILE_COLUMNS)
+    .eq(column, value)
     .maybeSingle();
-  if (error) throw error;
-  return data;
+  if (!error) {
+    state.hasProfileBioColumn = true;
+    return data;
+  }
+  if (!isMissingColumnError(error)) throw error;
+
+  // Fallback sementara jika kolom bio belum dimigrasi di Supabase
+  state.hasProfileBioColumn = false;
+  const { data: baseData, error: baseError } = await state.client
+    .from("gallery_profiles")
+    .select(BASE_PROFILE_COLUMNS)
+    .eq(column, value)
+    .maybeSingle();
+  if (baseError) throw baseError;
+  return baseData;
+}
+
+function getProfileForUser(userId) {
+  return fetchProfileBy("id", userId);
+}
+
+function isMissingColumnError(error) {
+  const msg = error?.message || "";
+  return (
+    error?.code === "42703" ||
+    error?.code === "PGRST204" ||
+    /column .* does not exist|could not find the '.*' column/i.test(msg)
+  );
 }
 
 async function fetchWorks(profileId) {
@@ -347,8 +415,21 @@ async function fetchWorks(profileId) {
     .select(WORK_COLUMNS)
     .eq("owner_id", profileId)
     .order("created_at", { ascending: false });
-  if (error) throw error;
-  return data || [];
+  if (!error) {
+    state.hasMetadataColumns = true;
+    return data || [];
+  }
+  if (!isMissingColumnError(error)) throw error;
+
+  // Fallback sementara jika kolom medium/tags belum dimigrasi di Supabase
+  state.hasMetadataColumns = false;
+  const { data: baseData, error: baseError } = await state.client
+    .from("works")
+    .select(BASE_WORK_COLUMNS)
+    .eq("owner_id", profileId)
+    .order("created_at", { ascending: false });
+  if (baseError) throw baseError;
+  return baseData || [];
 }
 
 async function fetchStats(workIds) {
@@ -401,6 +482,8 @@ function resetGalleryState() {
   state.stats = new Map();
   state.worksFor = null;
   state.sort = "newest";
+  state.draftSort = "newest";
+  state.activeTag = null;
   cardCache.clear();
   $("#gallery-grid").replaceChildren();
   syncToolbar();
@@ -703,8 +786,80 @@ function updateCard(card, work) {
   setRate(card.querySelector(".rate"), ratingLabel(getStat(work.id)));
 }
 
+function parseTagsInput(value) {
+  const seen = new Set();
+  const result = [];
+  for (const raw of String(value || "").split(",")) {
+    const tag = raw.trim().replace(/^#+/, "").replace(/\s+/g, " ");
+    if (!tag) continue;
+    const key = normalizeText(tag);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(tag.slice(0, 30));
+    if (result.length >= 10) break;
+  }
+  return result;
+}
+
+function getGalleryTags() {
+  const map = new Map();
+  for (const work of state.works) {
+    if (!Array.isArray(work.tags)) continue;
+    for (const raw of work.tags) {
+      const label = String(raw || "").trim();
+      if (!label) continue;
+      const key = normalizeText(label);
+      if (!map.has(key)) map.set(key, label);
+    }
+  }
+  return Array.from(map.entries())
+    .map(([key, label]) => ({ key, label }))
+    .sort((a, b) => a.label.localeCompare(b.label, "id"));
+}
+
+function renderTagFilters() {
+  const container = $("#tag-filters");
+  if (!container) return;
+  const tags = getGalleryTags();
+  if (!tags.length) {
+    state.activeTag = null;
+    container.hidden = true;
+    container.replaceChildren();
+    return;
+  }
+  if (state.activeTag && !tags.some((tag) => tag.key === state.activeTag)) {
+    state.activeTag = null;
+  }
+
+  const fragment = document.createDocumentFragment();
+  const makeChip = (label, key, active) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `tag-chip${active ? " active" : ""}`;
+    button.dataset.tag = key;
+    button.setAttribute("aria-pressed", String(active));
+    button.textContent = label;
+    return button;
+  };
+
+  fragment.append(makeChip("Semua", "", !state.activeTag));
+  for (const tag of tags) {
+    fragment.append(
+      makeChip(`#${tag.label}`, tag.key, state.activeTag === tag.key),
+    );
+  }
+  container.replaceChildren(fragment);
+  container.hidden = false;
+}
+
 function getVisibleWorks() {
-  const list = [...state.works];
+  const list = state.activeTag
+    ? state.works.filter(
+        (work) =>
+          Array.isArray(work.tags) &&
+          work.tags.some((tag) => normalizeText(tag) === state.activeTag),
+      )
+    : [...state.works];
 
   const average = (work) => {
     const { sum, count } = getStat(work.id);
@@ -733,6 +888,7 @@ function emptyNode() {
 function renderGrid() {
   const grid = $("#gallery-grid");
   const total = state.works.length;
+  renderTagFilters();
   const list = getVisibleWorks();
   grid.setAttribute("aria-busy", "false");
   $("#toolbar").hidden = total === 0;
@@ -747,7 +903,7 @@ function renderGrid() {
 
   if (!list.length) {
     grid.replaceChildren(emptyNode());
-    $("#result-count").textContent = "";
+    $("#result-count").textContent = total ? `0 dari ${total} karya` : "";
     return;
   }
 
@@ -770,7 +926,9 @@ function renderGrid() {
     fragment.append(card);
   });
   grid.replaceChildren(fragment);
-  $("#result-count").textContent = `${total} karya`;
+  $("#result-count").textContent = state.activeTag
+    ? `${list.length} dari ${total} karya`
+    : `${total} karya`;
 }
 
 function showSkeleton(count = 4) {
@@ -778,11 +936,16 @@ function showSkeleton(count = 4) {
   grid.setAttribute("aria-busy", "true");
   grid.innerHTML = SKELETON_CARD.repeat(count);
   $("#toolbar").hidden = true;
+  $("#tag-filters").hidden = true;
   $("#result-count").textContent = "";
 }
 
 function syncToolbar() {
-  $("#sort-select").value = state.sort;
+  const button = $("#sort-button");
+  if (button) button.classList.toggle("has-active", state.sort !== "newest");
+  $$('#sort-popover input[name="work-sort"]').forEach((input) => {
+    input.checked = input.value === state.sort;
+  });
 }
 
 async function renderGallery(token) {
@@ -792,6 +955,9 @@ async function renderGallery(token) {
   if (!profile) {
     $("#gallery-name").textContent = "Galeri tidak ditemukan";
     $("#gallery-handle").textContent = "";
+    $("#gallery-bio").textContent = "";
+    $("#gallery-bio").hidden = true;
+    $("#share-button").hidden = true;
     $("#toolbar").hidden = true;
     setLive(false);
     grid.innerHTML = '<p class="empty">Galeri tidak ditemukan.</p>';
@@ -800,6 +966,19 @@ async function renderGallery(token) {
 
   $("#gallery-name").textContent = profile.display_name;
   $("#gallery-handle").textContent = `@${profile.username}`;
+  const bioText = profile.bio?.trim() || "";
+  $("#gallery-bio").textContent = bioText;
+  $("#gallery-bio").hidden = !bioText;
+  $("#share-button").hidden = false;
+  const avatar = $("#gallery-avatar");
+  avatar.hidden = !profile.avatar_path;
+  if (profile.avatar_path) {
+    avatar.src = getAvatarUrl(profile.avatar_path);
+    avatar.alt = `Foto profil ${profile.display_name}`;
+  } else {
+    avatar.removeAttribute("src");
+    avatar.alt = "";
+  }
   $("#upload-link").hidden = Boolean(state.publicProfile);
   document.title = `${profile.display_name} · CreativSpace`;
 
@@ -866,6 +1045,28 @@ function detailTemplate(work, isOwner) {
     )
     .join("");
 
+  const tags = Array.isArray(work.tags) ? work.tags.filter(Boolean) : [];
+  const metaHtml =
+    work.medium || tags.length
+      ? `<div class="detail-meta-list">
+          ${
+            work.medium
+              ? `<p class="detail-medium"><strong>Medium / Alat:</strong> ${escapeHtml(work.medium)}</p>`
+              : ""
+          }
+          ${
+            tags.length
+              ? `<div class="detail-tags" aria-label="Tag karya">${tags
+                  .map(
+                    (tag) =>
+                      `<span class="detail-tag">#${escapeHtml(tag)}</span>`,
+                  )
+                  .join("")}</div>`
+              : ""
+          }
+        </div>`
+      : "";
+
   return `
     ${detailMediaMarkup(work)}
     <div class="detail-info">
@@ -877,6 +1078,7 @@ function detailTemplate(work, isOwner) {
         </div>
       </div>
       <p class="muted">${escapeHtml(formatDate(work.work_date))}</p>
+      ${metaHtml}
       <p class="description">${escapeHtml(work.description || "")}</p>
       ${
         isOwner
@@ -931,10 +1133,12 @@ async function renderDetail(id, token) {
   document.title = `${work.title} · CreativSpace`;
   const isOwner = !state.publicProfile && Boolean(state.user);
   box.innerHTML = detailTemplate(work, isOwner);
-  // Tombol hapus ada di bagian bawah halaman, terpisah dari deskripsi
+  // Urutan tombol bawah: Edit karya | Bagikan karya | Hapus karya
   $("#detail-actions").innerHTML = isOwner
-    ? '<button class="delete-button" id="delete-work" type="button">Hapus karya</button>'
-    : "";
+    ? '<a class="edit-button" id="edit-work" href="#/edit/' +
+      encodeURIComponent(work.id) +
+      '">Edit karya</a><button class="share-work-button" id="share-work" type="button">Bagikan karya</button><button class="delete-button" id="delete-work" type="button">Hapus karya</button>'
+    : '<button class="share-work-button" id="share-work" type="button">Bagikan karya</button>';
 
   const img = box.querySelector(".detail-art img");
   if (img) {
@@ -991,10 +1195,75 @@ async function deleteWork(work) {
 /* =====================================================================
    PROFIL
    ===================================================================== */
+function updateBioCounter() {
+  const bioInput = $("#artist-bio");
+  const counter = $("#bio-counter");
+  if (bioInput && counter) {
+    counter.textContent = `${bioInput.value.length}/300`;
+  }
+}
+
 function updateLinkPreview() {
   const username = $("#username").value.trim().toLowerCase();
   $("#link-preview").textContent =
     `Link Anda: creativspace/@${username || "username"}`;
+}
+
+function clearAvatarSelection() {
+  state.pendingAvatarFile = null;
+  if (state.avatarPreviewUrl) URL.revokeObjectURL(state.avatarPreviewUrl);
+  state.avatarPreviewUrl = null;
+  $("#profile-photo").value = "";
+  setError("#profile-photo-error", "");
+}
+
+function showCurrentProfileAvatar() {
+  const path = state.profile?.avatar_path;
+  if (path) {
+    $("#profile-photo-preview").src = getAvatarUrl(path);
+    $("#profile-photo-preview").hidden = false;
+    $("#profile-photo-placeholder").hidden = true;
+  } else {
+    $("#profile-photo-preview").removeAttribute("src");
+    $("#profile-photo-preview").hidden = true;
+    $("#profile-photo-placeholder").hidden = false;
+  }
+}
+
+async function handleAvatarFile(file) {
+  clearAvatarSelection();
+  if (!file) return;
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) {
+    showCurrentProfileAvatar();
+    return setError(
+      "#profile-photo-error",
+      "Pilih gambar JPG, PNG, atau WebP.",
+    );
+  }
+  if (file.size > MAX_ORIGINAL_SIZE) {
+    showCurrentProfileAvatar();
+    return setError("#profile-photo-error", "Ukuran file maksimal 15 MB.");
+  }
+
+  let prepared = file;
+  try {
+    prepared = await prepareImage(file);
+  } catch {
+    /* gagal kompres: pakai file asli */
+  }
+  if (prepared.size > MAX_IMAGE_SIZE) {
+    showCurrentProfileAvatar();
+    return setError(
+      "#profile-photo-error",
+      "Foto terlalu besar (maksimal 5 MB setelah dioptimalkan).",
+    );
+  }
+
+  state.pendingAvatarFile = prepared;
+  state.avatarPreviewUrl = URL.createObjectURL(prepared);
+  $("#profile-photo-preview").src = state.avatarPreviewUrl;
+  $("#profile-photo-preview").hidden = false;
+  $("#profile-photo-placeholder").hidden = true;
 }
 
 function setUsernameStatus(message, kind = "") {
@@ -1036,6 +1305,7 @@ async function saveProfile(event) {
   event.preventDefault();
   const displayName = $("#display-name").value.trim();
   const username = $("#username").value.trim().toLowerCase();
+  const bio = $("#artist-bio").value.trim() || null;
   const nameIsValid = displayName.length > 0;
   const usernameIsValid = USERNAME_PATTERN.test(username);
   const usernameIsFree = state.usernameTaken !== username;
@@ -1056,24 +1326,68 @@ async function saveProfile(event) {
 
   const button = event.currentTarget.querySelector('button[type="submit"]');
   setBusy(button, true, "Menyimpan...");
+  let avatarPath = state.profile?.avatar_path || null;
+  let uploadedAvatarPath = null;
   try {
+    if (state.pendingAvatarFile) {
+      uploadedAvatarPath = `${state.user.id}/${crypto.randomUUID()}-${safeFileName(
+        state.pendingAvatarFile.name,
+      )}`;
+      const { error: uploadError } = await state.client.storage
+        .from(AVATAR_BUCKET)
+        .upload(uploadedAvatarPath, state.pendingAvatarFile, {
+          upsert: false,
+          contentType: state.pendingAvatarFile.type || "image/jpeg",
+        });
+      if (uploadError) throw uploadError;
+      avatarPath = uploadedAvatarPath;
+    }
+
+    const includeBio = state.hasProfileBioColumn || Boolean(bio);
+    const profilePayload = {
+      id: state.user.id,
+      username,
+      display_name: displayName,
+      avatar_path: avatarPath,
+      ...(includeBio ? { bio } : {}),
+    };
     const { data, error } = await state.client
       .from("gallery_profiles")
-      .upsert(
-        { id: state.user.id, username, display_name: displayName },
-        { onConflict: "id" },
-      )
-      .select("id, username, display_name")
+      .upsert(profilePayload, { onConflict: "id" })
+      .select(includeBio ? PROFILE_COLUMNS : BASE_PROFILE_COLUMNS)
       .single();
     if (error) throw error;
+
+    if (
+      uploadedAvatarPath &&
+      state.profile?.avatar_path &&
+      state.profile.avatar_path !== uploadedAvatarPath
+    ) {
+      const { error: removeError } = await state.client.storage
+        .from(AVATAR_BUCKET)
+        .remove([state.profile.avatar_path]);
+      if (removeError) {
+        showToast(
+          "Profil tersimpan, tetapi foto lama gagal dihapus.",
+          "info",
+        );
+      }
+    }
+
     state.profile = data;
+    clearAvatarSelection();
     showToast("Profil tersimpan", "success");
     navigate("galeri");
   } catch (error) {
+    if (uploadedAvatarPath) {
+      await state.client.storage.from(AVATAR_BUCKET).remove([uploadedAvatarPath]);
+    }
     const message =
       error?.code === "23505"
         ? "Username sudah dipakai."
-        : friendlyError(error);
+        : isMissingColumnError(error)
+          ? "Kolom bio belum tersedia di database. Jalankan file web/profile-constraints.sql di Supabase."
+          : friendlyError(error);
     showToast(`Profil gagal disimpan: ${message}`, "error");
   } finally {
     setBusy(button, false);
@@ -1109,6 +1423,25 @@ function resetUploadForm() {
   setError("#title-error", "");
   updateCounters();
   $("#upload-button").disabled = false;
+}
+
+function showExistingWorkPreview(work) {
+  const url = getImageUrl(work.file_path);
+  const kind = fileKind(work.file_path);
+  $("#image-preview").className = "";
+  if (kind === "image") {
+    $("#image-preview").innerHTML = `<img src="${escapeHtml(url)}" alt="Pratinjau karya">`;
+  } else if (kind === "video") {
+    $("#image-preview").innerHTML = `<video src="${escapeHtml(url)}#t=0.1" muted playsinline preload="metadata"></video>`;
+  } else {
+    $("#image-preview").innerHTML = `<span class="file-badge">${escapeHtml(
+      fileExt(work.file_path).toUpperCase(),
+    )}</span>`;
+  }
+  $("#drop-zone").classList.add("has-image");
+  $("#file-name").textContent = "File saat ini";
+  $("#file-info").hidden = false;
+  $("#remove-image").hidden = true;
 }
 
 // Mengecilkan foto besar (mis. foto HP 8 MB) agar upload cepat dan hemat kuota
@@ -1195,6 +1528,7 @@ async function handleImageFile(file) {
       ? `${file.name} · ${formatBytes(file.size)}`
       : `${prepared.name} · ${formatBytes(prepared.size)} (dari ${formatBytes(file.size)})`;
   $("#file-info").hidden = false;
+  $("#remove-image").hidden = false;
 }
 
 function safeFileName(name) {
@@ -1209,53 +1543,122 @@ async function uploadWork(event) {
   const file = state.pendingFile;
   const title = $("#work-title").value.trim();
   const date = $("#work-date").value || null;
+  const medium = $("#work-medium").value.trim() || null;
+  const tags = parseTagsInput($("#work-tags").value);
   const description = $("#work-description").value.trim() || null;
 
-  setError("#image-error", file ? "" : "Pilih karya terlebih dahulu.");
+  const editing = Boolean(state.editingWorkId);
+  setError(
+    "#image-error",
+    file || editing ? "" : "Pilih karya terlebih dahulu.",
+  );
   setError("#title-error", title ? "" : "Judul wajib diisi.");
-  if (!file || !title) {
+  if ((!file && !editing) || !title) {
     (file ? $("#work-title") : $("#work-image")).focus();
     return;
   }
 
   const button = $("#upload-button");
-  setBusy(button, true, "Mengunggah...");
+  setBusy(button, true, editing ? "Menyimpan..." : "Mengunggah...");
   startLoading();
-  const filePath = `${state.user.id}/${crypto.randomUUID()}-${safeFileName(file.name)}`;
+  const work = editing
+    ? state.works.find((item) => item.id === state.editingWorkId)
+    : null;
+  if (editing && !work) {
+    setBusy(button, false);
+    stopLoading();
+    showToast("Karya tidak ditemukan.", "error");
+    return;
+  }
+  const filePath = file
+    ? `${state.user.id}/${crypto.randomUUID()}-${safeFileName(file.name)}`
+    : work.file_path;
   let uploaded = false;
 
   try {
-    const { error: uploadError } = await state.client.storage
-      .from(STORAGE_BUCKET)
-      .upload(filePath, file, {
-        upsert: false,
-        contentType: file.type || "application/octet-stream",
-      });
-    if (uploadError) throw uploadError;
-    uploaded = true;
+    if (file) {
+      const { error: uploadError } = await state.client.storage
+        .from(STORAGE_BUCKET)
+        .upload(filePath, file, {
+          upsert: false,
+          contentType: file.type || "application/octet-stream",
+        });
+      if (uploadError) throw uploadError;
+      uploaded = true;
+    }
 
-    const { data: row, error: insertError } = await state.client
-      .from("works")
-      .insert({
-        owner_id: state.user.id,
-        title,
-        work_date: date,
-        description,
-        file_path: filePath,
-      })
-      .select(WORK_COLUMNS)
-      .single();
-    if (insertError) throw insertError;
+    const includeMetadata =
+      state.hasMetadataColumns || Boolean(medium || tags.length);
+    const selectColumns = includeMetadata ? WORK_COLUMNS : BASE_WORK_COLUMNS;
+    const basePayload = {
+      title,
+      work_date: date,
+      description,
+      file_path: filePath,
+    };
+    const payload = includeMetadata
+      ? { ...basePayload, medium, tags }
+      : basePayload;
 
-    addWorkLocally(row); // langsung muncul di galeri tanpa reload
-    state.highlightId = row.id;
-    showToast("Karya berhasil diunggah", "success");
+    let row;
+    if (editing) {
+      const { data, error } = await state.client
+        .from("works")
+        .update(payload)
+        .eq("id", work.id)
+        .eq("owner_id", state.user.id)
+        .select(selectColumns)
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error("Karya tidak dapat diperbarui.");
+      row = data;
+    } else {
+      const { data, error } = await state.client
+        .from("works")
+        .insert({
+          owner_id: state.user.id,
+          ...payload,
+        })
+        .select(selectColumns)
+        .single();
+      if (error) throw error;
+      row = data;
+    }
+
+    if (editing && file && work.file_path !== filePath) {
+      const { error: removeError } = await state.client.storage
+        .from(STORAGE_BUCKET)
+        .remove([work.file_path]);
+      if (removeError) {
+        showToast(
+          "Karya tersimpan, tetapi file lama gagal dihapus.",
+          "info",
+        );
+      }
+    }
+
+    if (editing) {
+      const index = state.works.findIndex((item) => item.id === row.id);
+      if (index !== -1) state.works[index] = row;
+      cardCache.delete(row.id);
+      showToast("Karya berhasil diperbarui", "success");
+    } else {
+      addWorkLocally(row);
+      state.highlightId = row.id;
+      showToast("Karya berhasil diunggah", "success");
+    }
     navigate("galeri");
   } catch (error) {
     if (uploaded) {
       await state.client.storage.from(STORAGE_BUCKET).remove([filePath]);
     }
-    showToast(`Karya gagal diunggah: ${friendlyError(error)}`, "error");
+    const detailMessage = isMissingColumnError(error)
+      ? "Kolom medium/tag belum tersedia di database. Jalankan file web/work-metadata-columns.sql di Supabase."
+      : friendlyError(error);
+    showToast(
+      `Karya gagal ${editing ? "diperbarui" : "diunggah"}: ${detailMessage}`,
+      "error",
+    );
   } finally {
     setBusy(button, false);
     stopLoading();
@@ -1269,6 +1672,7 @@ const PAGE_TITLES = {
   masuk: "Masuk · CreativSpace",
   profil: "Profil · CreativSpace",
   unggah: "Unggah karya · CreativSpace",
+  edit: "Edit karya · CreativSpace",
 };
 
 async function renderRoute() {
@@ -1283,11 +1687,14 @@ async function renderRoute() {
     targetRoute = "masuk";
   } else if (!state.profile) {
     targetRoute = "profil";
-  } else if (!["galeri", "karya", "unggah", "profil"].includes(route)) {
+  } else if (route === "edit") {
+    targetRoute = "unggah";
+  } else if (!["galeri", "karya", "unggah", "edit", "profil"].includes(route)) {
     targetRoute = "galeri";
   }
 
-  if (targetRoute !== route) {
+  const editMode = route === "edit" && targetRoute === "unggah";
+  if (!editMode && targetRoute !== route) {
     location.hash = `#/${targetRoute}`;
     return;
   }
@@ -1299,12 +1706,19 @@ async function renderRoute() {
 
   const swapPage = () => {
     document.body.classList.toggle("is-masuk", targetRoute === "masuk");
-    $("#menu-wrap").hidden = isPublic || !state.user;
+    $("#menu-wrap").hidden =
+      isPublic || !state.user || targetRoute === "profil";
     $$(".page").forEach((page) =>
-      page.classList.toggle("active", page.dataset.route === targetRoute),
+      page.classList.toggle(
+        "active",
+        page.dataset.route.split(" ").includes(targetRoute),
+      ),
     );
-    if (PAGE_TITLES[targetRoute]) document.title = PAGE_TITLES[targetRoute];
+    if (PAGE_TITLES[targetRoute])
+      document.title =
+        route === "edit" ? PAGE_TITLES.edit : PAGE_TITLES[targetRoute];
     closeMenu();
+    closeSortPopover();
   };
 
   // Transisi halus antar halaman (jika browser mendukung)
@@ -1324,17 +1738,64 @@ async function renderRoute() {
   let restoreScroll = 0;
 
   if (targetRoute === "profil") {
+    $("#profile-back-link").hidden = !state.profile;
     setUsernameStatus("");
     setError("#display-name-error", "");
     setError("#username-error", "");
     if (state.profile) {
       $("#display-name").value = state.profile.display_name;
       $("#username").value = state.profile.username;
+      $("#artist-bio").value = state.profile.bio || "";
+      showCurrentProfileAvatar();
+    } else {
+      $("#artist-bio").value = "";
     }
+    updateBioCounter();
     updateLinkPreview();
   }
 
-  if (targetRoute === "unggah") resetUploadForm();
+  if (targetRoute === "unggah") {
+    if (route === "edit") {
+      state.editingWorkId = id;
+      resetUploadForm();
+      $("#work-form-title").textContent = "Edit karya";
+      $("#upload-button").textContent = "Simpan perubahan";
+      if (state.worksFor !== state.profile.id) {
+        startLoading();
+        try {
+          await ensureWorks(state.profile);
+        } catch (error) {
+          showToast(`Karya gagal dimuat: ${friendlyError(error)}`, "error");
+          navigate("galeri");
+          return;
+        } finally {
+          stopLoading();
+        }
+      }
+      if (token !== state.renderToken) return;
+      const work = state.works.find((item) => item.id === id);
+      if (!work) {
+        showToast("Karya tidak ditemukan.", "error");
+        navigate("galeri");
+        return;
+      }
+      $("#work-title").value = work.title;
+      $("#work-date").value = work.work_date || "";
+      $("#work-medium").value = work.medium || "";
+      $("#work-tags").value = Array.isArray(work.tags)
+        ? work.tags.join(", ")
+        : "";
+      $("#work-description").value = work.description || "";
+      showExistingWorkPreview(work);
+      updateCounters();
+    } else {
+      state.editingWorkId = null;
+      resetUploadForm();
+      $("#work-form-title").textContent = "Unggah karya";
+      $("#upload-button").textContent = "Unggah";
+      $("#remove-image").hidden = false;
+    }
+  }
 
   if (targetRoute === "galeri") {
     if (previous === "karya") restoreScroll = state.galleryScroll;
@@ -1397,13 +1858,7 @@ async function startApp() {
   try {
     const publicUsername = getPublicUsername();
     if (publicUsername) {
-      const { data, error } = await state.client
-        .from("gallery_profiles")
-        .select("id, username, display_name")
-        .eq("username", publicUsername)
-        .maybeSingle();
-      if (error) throw error;
-      state.publicProfile = data;
+      state.publicProfile = await fetchProfileBy("username", publicUsername);
       await renderRoute();
     } else {
       const { data, error } = await state.client.auth.getSession();
@@ -1481,15 +1936,30 @@ $("#menu-button").addEventListener("click", (event) => {
 
 document.addEventListener("click", (event) => {
   if (!$("#menu-wrap").contains(event.target)) closeMenu();
+  if (!$("#sort-wrap").contains(event.target)) closeSortPopover();
   if (event.target.closest("[data-retry]")) renderRoute();
 });
 
-// --- Bagikan galeri ---
-$("#share-button").addEventListener("click", () => {
-  closeMenu();
-  $("#share-url").value = getPublicGalleryUrl(state.profile.username);
+// --- Bagikan galeri / karya ---
+function openShareDialog({ url, title, desc, toast, shareText }) {
+  state.shareContext = { url, title, desc, toast, shareText };
+  $("#share-title").textContent = title;
+  $("#share-desc").textContent = desc;
+  $("#share-url").value = url;
   $("#share-native").hidden = !navigator.share;
   $("#share-dialog").showModal();
+}
+
+$("#share-button").addEventListener("click", () => {
+  const profile = activeProfile();
+  if (!profile) return;
+  openShareDialog({
+    url: getPublicGalleryUrl(profile.username),
+    title: "Bagikan galeri",
+    desc: "Siapa pun yang memiliki tautan ini dapat melihat dan menilai karya di galeri ini.",
+    toast: "Tautan galeri disalin",
+    shareText: `Lihat galeri ${profile.display_name} di CreativSpace`,
+  });
 });
 
 $("#share-url").addEventListener("focus", (event) => event.target.select());
@@ -1502,21 +1972,47 @@ $("#share-copy").addEventListener("click", async () => {
     input.select();
     document.execCommand("copy");
   }
-  showToast("Tautan galeri disalin", "success");
+  showToast(state.shareContext?.toast || "Tautan disalin", "success");
 });
 $("#share-native").addEventListener("click", () =>
   navigator
     .share({
-      title: "CreativSpace",
-      text: "Lihat galeri saya di CreativSpace",
+      title: state.shareContext?.title || "CreativSpace",
+      text: state.shareContext?.shareText || "Lihat di CreativSpace",
       url: $("#share-url").value,
     })
     .catch(() => {}),
 );
 
-// --- Urutkan ---
-$("#sort-select").addEventListener("change", (event) => {
-  state.sort = event.target.value;
+// --- Urutkan & filter tag ---
+$("#sort-button").addEventListener("click", (event) => {
+  event.stopPropagation();
+  if ($("#sort-popover").hidden) openSortPopover();
+  else closeSortPopover();
+});
+$("#sort-close").addEventListener("click", closeSortPopover);
+$("#sort-popover").addEventListener("change", (event) => {
+  const radio = event.target.closest('input[name="work-sort"]');
+  if (radio) state.draftSort = radio.value;
+});
+$("#sort-reset").addEventListener("click", () => {
+  state.sort = "newest";
+  state.draftSort = "newest";
+  renderGrid();
+  syncToolbar();
+  closeSortPopover();
+});
+$("#sort-apply").addEventListener("click", () => {
+  state.sort = state.draftSort;
+  renderGrid();
+  syncToolbar();
+  closeSortPopover();
+});
+$("#tag-filters").addEventListener("click", (event) => {
+  const chip = event.target.closest(".tag-chip");
+  if (!chip) return;
+  const tag = chip.dataset.tag || null;
+  state.activeTag = state.activeTag === tag ? null : tag;
   renderGrid();
 });
 
@@ -1543,15 +2039,30 @@ detailBox.addEventListener("focusin", (event) => {
 });
 detailBox.addEventListener("focusout", () => previewStars(0));
 
-// --- Tombol hapus (di bagian bawah halaman detail) ---
+// --- Tombol aksi di bagian bawah halaman detail ---
 $("#detail-actions").addEventListener("click", (event) => {
-  if (!event.target.closest("#delete-work")) return;
   const work = state.works.find((item) => item.id === state.currentWorkId);
-  if (work) deleteWork(work);
+  if (!work) return;
+  if (event.target.closest("#share-work")) {
+    const profile = activeProfile();
+    if (!profile) return;
+    openShareDialog({
+      url: getPublicWorkUrl(profile.username, work.id),
+      title: "Bagikan karya",
+      desc: "Siapa pun yang memiliki tautan ini dapat membuka dan menilai karya ini.",
+      toast: "Tautan karya disalin",
+      shareText: `Lihat karya “${work.title}” di CreativSpace`,
+    });
+    return;
+  }
+  if (event.target.closest("#delete-work")) deleteWork(work);
 });
 
 // --- Profil ---
 $("#profile-form").addEventListener("submit", saveProfile);
+$("#profile-photo").addEventListener("change", (event) =>
+  handleAvatarFile(event.target.files[0]),
+);
 $("#username").addEventListener("input", () => {
   updateLinkPreview();
   setError("#username-error", "");
@@ -1560,6 +2071,7 @@ $("#username").addEventListener("input", () => {
 $("#display-name").addEventListener("input", () =>
   setError("#display-name-error", ""),
 );
+$("#artist-bio").addEventListener("input", updateBioCounter);
 
 // --- Unggah ---
 $("#upload-form").addEventListener("submit", uploadWork);
@@ -1568,6 +2080,10 @@ $("#work-image").addEventListener("change", (event) =>
 );
 $("#remove-image").addEventListener("click", () => {
   clearImage();
+  if (state.editingWorkId) {
+    const work = state.works.find((item) => item.id === state.editingWorkId);
+    if (work) showExistingWorkPreview(work);
+  }
   setError("#image-error", "");
 });
 $("#work-title").addEventListener("input", () => {
@@ -1596,9 +2112,14 @@ dropZone.addEventListener("drop", (event) => {
 
 // --- Keyboard ---
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !$("#menu").hidden) {
+  if (event.key !== "Escape") return;
+  if (!$("#menu").hidden) {
     closeMenu();
     $("#menu-button").focus();
+  }
+  if (!$("#sort-popover").hidden) {
+    closeSortPopover();
+    $("#sort-button").focus();
   }
 });
 
